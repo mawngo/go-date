@@ -45,8 +45,8 @@ var _ binding[Date] = (*Date)(nil)
 // Date represents only date part of the time.
 type Date struct {
 	year  int
-	month uint8
-	day   uint8
+	month time.Month
+	day   int
 }
 
 // newDate creates a Date from valid calendar components.
@@ -58,8 +58,8 @@ func newDate(year int, month time.Month, day int) Date {
 	}
 	return Date{
 		year:  year,
-		month: uint8(month),
-		day:   uint8(day),
+		month: month,
+		day:   day,
 	}
 }
 
@@ -145,11 +145,6 @@ func floorDiv(a, b int64) int64 {
 		q--
 	}
 	return q
-}
-
-func (date Date) dayNumber() int64 {
-	year, month, day := date.Date()
-	return daysFromCivil(year, month, day)
 }
 
 // DateOf create [Date] from [time.Time].
@@ -344,7 +339,7 @@ func (date Date) Day() int {
 	if date.month == 0 {
 		return 1
 	}
-	return int(date.day)
+	return date.day
 }
 
 // Month returns the month of the year specified by date.
@@ -352,7 +347,7 @@ func (date Date) Month() time.Month {
 	if date.month == 0 {
 		return time.January
 	}
-	return time.Month(date.month)
+	return date.month
 }
 
 // Year returns the year in which date occurs.
@@ -368,7 +363,7 @@ func (date Date) Date() (year int, month time.Month, day int) {
 	if date.month == 0 {
 		return 1, time.January, 1
 	}
-	return date.year, time.Month(date.month), int(date.day)
+	return date.year, date.month, date.day
 }
 
 // Weekday returns the day of the week specified by [Date].
