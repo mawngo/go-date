@@ -235,14 +235,15 @@ func (dt DateTime) AtDate(year int, month time.Month, day int) DateTime {
 	return NewDateTime(year, month, day, dt.Hour(), dt.Minute(), dt.Second(), dt.Nanosecond())
 }
 
-// AddDate add years, months, and days to date.
-// See [time.Time.AddDate].
+// AddDate add years, months, and days to date, using the normalization
+// semantics of [time.Time.AddDate].
 func (dt DateTime) AddDate(years int, months int, days int) DateTime {
 	date := dt.t.AddDate(years, months, days)
 	return NewDateTime(date.Year(), date.Month(), date.Day(), dt.Hour(), dt.Minute(), dt.Second(), dt.Nanosecond())
 }
 
-// AddDays add days to date.
+// AddDays add days to date, using the normalization
+// semantics of [time.Time.AddDate].
 func (dt DateTime) AddDays(days int) DateTime {
 	return dt.AddDate(0, 0, days)
 }
@@ -257,9 +258,13 @@ func (dt DateTime) DaysSince(other DateTime) int {
 	return int(deltaUnix / 86400)
 }
 
-// AddMonths add months to date.
+// AddMonths adds months to datetime, carrying month overflow into the year and
+// clamping the day to the last day of the resulting month.
+//
+// Unlike AddDate(0, months, 0), which normalizes an out-of-range day into the
+// following month, AddMonths returns the target month's last valid day.
 func (dt DateTime) AddMonths(months int) DateTime {
-	return dt.AddDate(0, months, 0)
+	return DateOf(dt.t).AddMonths(months).AtClockNano(dt.ClockNano())
 }
 
 // AtWeekday returns the date that falls on the given weekday, found by

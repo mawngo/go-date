@@ -186,8 +186,8 @@ func ParseDate(s string) (Date, error) {
 	return Date{}, err
 }
 
-// AddDate add years, months, and days to date.
-// See [time.Time.AddDate].
+// AddDate add years, months, and days to date, using the normalization
+// semantics of [time.Time.AddDate].
 func (date Date) AddDate(years int, months int, days int) Date {
 	year, month, day := date.Date()
 	totalMonths := int64(year)*12 + int64(month-1) + int64(years)*12 + int64(months)
@@ -198,7 +198,8 @@ func (date Date) AddDate(years int, months int, days int) Date {
 	return newDate(civilFromDays(z))
 }
 
-// AddDays add days to date.
+// AddDays add days to date, using the normalization
+// semantics of [time.Time.AddDate].
 func (date Date) AddDays(days int) Date {
 	z := daysFromCivil(date.Date()) + int64(days)
 	return newDate(civilFromDays(z))
@@ -210,9 +211,18 @@ func (date Date) DaysSince(other Date) (days int) {
 	return int(daysFromCivil(date.Date()) - daysFromCivil(other.Date()))
 }
 
-// AddMonths add months to date.
+// AddMonths adds months to date, carrying month overflow into the year and
+// clamping the day to the last day of the resulting month.
+//
+// Unlike AddDate(0, months, 0), which normalizes an out-of-range day into the
+// following month, AddMonths returns the target month's last valid day. For
+// example, January 31 plus one month is February 28, or February 29 in a leap year.
 func (date Date) AddMonths(months int) Date {
-	return date.AddDate(0, months, 0)
+	year, month, day := date.Date()
+	totalMonths := int64(year)*12 + int64(month-1) + int64(months)
+	newYear := floorDiv(totalMonths, 12)
+	newMonth := time.Month(totalMonths-newYear*12) + 1
+	return NewDate(int(newYear), newMonth, day)
 }
 
 // AtWeekday returns the date that falls on the given weekday, found by

@@ -474,6 +474,49 @@ func TestDate(t *testing.T) {
 				})
 			}
 		})
+
+		t.Run("AddMonths", func(t *testing.T) {
+			tests := []struct {
+				name   string
+				base   Date
+				months int
+				want   Date
+			}{
+				{"non-leap January to February", NewDate(2023, time.January, 31), 1, NewDate(2023, time.February, 28)},
+				{"leap January to February", NewDate(2024, time.January, 31), 1, NewDate(2024, time.February, 29)},
+				{"October to November", NewDate(2023, time.October, 31), 1, NewDate(2023, time.November, 30)},
+				{"March to February non-leap", NewDate(2023, time.March, 31), -1, NewDate(2023, time.February, 28)},
+				{"March to February leap", NewDate(2024, time.March, 31), -1, NewDate(2024, time.February, 29)},
+				{"May to April", NewDate(2024, time.May, 31), -1, NewDate(2024, time.April, 30)},
+				{"December carries into year", NewDate(2023, time.December, 31), 2, NewDate(2024, time.February, 29)},
+				{"month carries into year", NewDate(2024, time.December, 31), 2, NewDate(2025, time.February, 28)},
+				{"January backwards carries year", NewDate(2023, time.January, 31), -1, NewDate(2022, time.December, 31)},
+				{"January backwards clamps day", NewDate(2024, time.January, 31), -2, NewDate(2023, time.November, 30)},
+				{"leap day forward one year", NewDate(2024, time.February, 29), 12, NewDate(2025, time.February, 28)},
+				{"leap day backward one year", NewDate(2024, time.February, 29), -12, NewDate(2023, time.February, 28)},
+				{"leap day to leap year", NewDate(2024, time.February, 29), 48, NewDate(2028, time.February, 29)},
+				{"zero months unchanged", NewDate(2024, time.February, 29), 0, NewDate(2024, time.February, 29)},
+				{"zero date forward", Date{}, 1, NewDate(1, time.February, 1)},
+				{"zero date backward", Date{}, -1, NewDate(0, time.December, 1)},
+			}
+			for _, tt := range tests {
+				t.Run(tt.name, func(t *testing.T) {
+					if got := tt.base.AddMonths(tt.months); !got.Equal(tt.want) {
+						t.Fatalf("%s.AddMonths(%d) = %s, want %s", tt.base, tt.months, got, tt.want)
+					}
+				})
+			}
+
+			t.Run("Differs from AddDate", func(t *testing.T) {
+				base := NewDate(2024, time.January, 31)
+				if got, want := base.AddMonths(1), NewDate(2024, time.February, 29); !got.Equal(want) {
+					t.Fatalf("AddMonths(1) = %s, want %s", got, want)
+				}
+				if got, want := base.AddDate(0, 1, 0), NewDate(2024, time.March, 2); !got.Equal(want) {
+					t.Fatalf("AddDate(0, 1, 0) = %s, want normalized date %s", got, want)
+				}
+			})
+		})
 	})
 
 	t.Run("Test Clamping", func(t *testing.T) {

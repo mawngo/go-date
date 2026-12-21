@@ -4,7 +4,8 @@ v3 is a breaking release. Two themes dominate:
 
 1. **Constructors clamp instead of wrapping.** Out-of-range values are clamped to the
    nearest valid value instead of being normalized by `time.Date` (which wrapped/carried
-   them). Arithmetic (`Add`, `AddDate`, `AddMonths`, `AddYearMonth`) still wraps.
+   them). Arithmetic (`Add`, `AddDate`, `AddDays`, `AddYearMonth`) still wraps/carries;
+   `AddMonths` clamps the day to the last day of the target month.
 2. **Renames and removals** to make the API consistent (`Nano` suffix, `ClockNano`,
    `AtClockNano`) and drop things that don't belong (GORM methods, `*Now` helpers).
 
@@ -20,7 +21,10 @@ v3 is a breaking release. Two themes dominate:
 Clamp ranges: month `[1,12]`, day `[1, days in month]`, hour `[0,23]`,
 minute/second `[0,59]`, nanosecond `[0,999999999]`. Year is passed through unchanged.
 
-**Arithmetic still wraps/carries** - `Add`, `AddDate`, `AddDays`, `AddMonths`, `AddYearMonth` keep their previous behavior.
+**Date arithmetic:** `Add`, `AddDate`, `AddDays`, and `AddYearMonth` keep their wrap/carry behavior.
+`AddMonths` carries month overflow into the year but clamps the day to the target month: for example,
+January 31 plus one month is February 28 (February 29 in a leap year), whereas `AddDate(0, 1, 0)`
+normalizes the overflow into March.
 
 ## 2. API Changes
 
@@ -47,4 +51,4 @@ minute/second `[0,59]`, nanosecond `[0,999999999]`. Year is passed through uncha
 - [ ] `.AtTime(h,m,s,ns)` → `.AtClockNano(h,m,s,ns)`
 - [ ] Replace/remove `DateTimeFrom`, `ClockOf`
 - [ ] Remove `GormDataType` usages; use `gorm:"type:..."` tags
-- [ ] Audit constructors that relied on wrap/carry; use `Add`/`AddDate`/`AddMonths` for arithmetic
+- [ ] Audit constructors that relied on wrap/carry; use `Add`/`AddDate` for wrap/carry arithmetic, or `AddMonths` to clamp to the target month end
