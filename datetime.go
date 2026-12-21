@@ -43,18 +43,21 @@ var _ localDate[DateTime] = (*DateTime)(nil)
 // AtClockNano returns a new [DateTime] with the same date as the [Date] value at the given time,
 // clamping the time components to the valid ranges defined by [ClampTime].
 func (date Date) AtClockNano(hour, minute, sec, nsec int) DateTime {
-	return NewDateTime(date.t.Year(), date.t.Month(), date.t.Day(), hour, minute, sec, nsec)
+	year, month, day := date.Date()
+	return NewDateTime(year, month, day, hour, minute, sec, nsec)
 }
 
 // AtClock returns a new [DateTime] with the same date as the [Date] value at the given time,
 // without a nanosecond argument, clamping the time components to the valid ranges defined by [ClampTime].
 func (date Date) AtClock(hour, minute, sec int) DateTime {
-	return NewDateTime(date.t.Year(), date.t.Month(), date.t.Day(), hour, minute, sec, 0)
+	year, month, day := date.Date()
+	return NewDateTime(year, month, day, hour, minute, sec, 0)
 }
 
 // AtStartOfDay returns a new [DateTime] at the start of the day.
 func (date Date) AtStartOfDay() DateTime {
-	return NewDateTime(date.t.Year(), date.t.Month(), date.t.Day(), 0, 0, 0, 0)
+	year, month, day := date.Date()
+	return NewDateTime(year, month, day, 0, 0, 0, 0)
 }
 
 // ----------------------------------------------------------------------------
@@ -278,7 +281,7 @@ func (dt DateTime) AddMonths(months int) DateTime {
 //	d.AtWeekday(time.Wednesday, 7) // still the next Wednesday
 //	d.AtWeekday(time.Wednesday, 8) // Wednesday two weeks later
 func (dt DateTime) AtWeekday(weekday time.Weekday, offsetDays int) DateTime {
-	return DateTimeOf(atWeekDay(dt.t, weekday, offsetDays))
+	return DateOf(dt.t).AtWeekday(weekday, offsetDays).AtClockNano(dt.ClockNano())
 }
 
 // IsZero reports whether [DateTime] represents the zero instant.

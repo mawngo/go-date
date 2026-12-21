@@ -1,6 +1,7 @@
 package date
 
 import (
+	"cmp"
 	"database/sql"
 	"database/sql/driver"
 	"encoding"
@@ -43,16 +44,30 @@ var _ binding[Date] = (*Date)(nil)
 
 // Date represents only date part of the time.
 type Date struct {
-	t time.Time
+	year  int
+	month uint8
+	day   uint8
+}
+
+// newDate creates a Date from valid calendar components.
+// The zero value represents 0001-01-01, matching [time.Time]'s zero value,
+// so that date is stored using the zero representation as well.
+func newDate(year int, month time.Month, day int) Date {
+	if year == 1 && month == time.January && day == 1 {
+		return Date{}
+	}
+	return Date{
+		year:  year,
+		month: uint8(month),
+		day:   uint8(day),
+	}
 }
 
 // NewDate creates a [Date] from the year, month, and day,
 // clamping invalid values to the valid ranges defined by [ClampDate].
 func NewDate(year int, month time.Month, day int) Date {
 	year, month, day = ClampDate(year, month, day)
-	return Date{
-		t: time.Date(year, month, day, 0, 0, 0, 0, time.UTC),
-	}
+	return newDate(year, month, day)
 }
 
 // NewDateChecked creates a [Date] from the year, month, and day,
@@ -68,9 +83,7 @@ func NewDateChecked(year int, month time.Month, day int) (Date, error) {
 	if cday != day {
 		return Date{}, fmt.Errorf("date.NewDateChecked: invalid day %d (clamped into %d)", day, cday)
 	}
-	return Date{
-		t: time.Date(year, month, day, 0, 0, 0, 0, time.UTC),
-	}, nil
+	return newDate(year, month, day), nil
 }
 
 // ClampDate clamps the date components to the following inclusive ranges:
@@ -81,13 +94,62 @@ func NewDateChecked(year int, month time.Month, day int) (Date, error) {
 func ClampDate(year int, month time.Month, day int) (int, time.Month, int) {
 	month = min(max(month, time.January), time.December)
 	if day > 28 {
-		// Day 0 of the next month is the last day of the current month.
-		daysInMonth := time.Date(year, month+1, 0, 0, 0, 0, 0, time.UTC).Day()
-		day = min(day, daysInMonth)
+		isLeapYear := year%4 == 0 && (year%100 != 0 || year%400 == 0)
+		switch month {
+		case time.April, time.June, time.September, time.November:
+			day = min(day, 30)
+		case time.February:
+			if isLeapYear {
+				day = min(day, 29)
+				break
+			}
+			day = min(day, 28)
+		default:
+			day = min(day, 31)
+		}
 	} else {
 		day = max(day, 1)
 	}
 	return year, month, day
+}
+
+// daysFromCivil returns the number of days since 1970-01-01 in the proleptic Gregorian calendar.
+// It uses astronomical numbering, so year 0 is 1 BC, as in Go's time package.
+func daysFromCivil(year int, month time.Month, day int) int64 {
+	mp := (int64(month) + 9) % 12 // 0 = March
+	y := int64(year) - mp/10      // Jan and Feb belong to the previous year
+	era := floorDiv(y, 400)
+	yoe := y - era*400
+	doy := (153*mp+2)/5 + int64(day) - 1
+	doe := yoe*365 + yoe/4 - yoe/100 + doy
+	return era*146097 + doe - 719468
+}
+
+// civilFromDays converts a day count since 1970-01-01 to calendar components.
+func civilFromDays(z int64) (year int, month time.Month, day int) {
+	z += 719468 // shift epoch to 0000-03-01
+	era := floorDiv(z, 146097)
+	doe := z - era*146097
+	yoe := (doe - doe/1460 + doe/36524 - doe/146096) / 365
+	doy := doe - (365*yoe + yoe/4 - yoe/100)
+	mp := (5*doy + 2) / 153    // 0 = March
+	y := yoe + era*400 + mp/10 // Jan and Feb belong to the next year
+	return int(y), time.Month((mp+2)%12 + 1), int(doy - (153*mp+2)/5 + 1)
+}
+
+// floorDiv returns a/b rounded toward negative infinity.
+// b must be positive.
+func floorDiv(a, b int64) int64 {
+	q := a / b
+	if a%b < 0 {
+		q--
+	}
+	return q
+}
+
+func (date Date) dayNumber() int64 {
+	year, month, day := date.Date()
+	return daysFromCivil(year, month, day)
 }
 
 // DateOf create [Date] from [time.Time].
@@ -127,22 +189,25 @@ func ParseDate(s string) (Date, error) {
 // AddDate add years, months, and days to date.
 // See [time.Time.AddDate].
 func (date Date) AddDate(years int, months int, days int) Date {
-	d := date.t.AddDate(years, months, days)
-	return NewDate(d.Year(), d.Month(), d.Day())
+	year, month, day := date.Date()
+	totalMonths := int64(year)*12 + int64(month-1) + int64(years)*12 + int64(months)
+	newYear := floorDiv(totalMonths, 12)
+	newMonth := time.Month(totalMonths-newYear*12) + 1
+
+	z := daysFromCivil(int(newYear), newMonth, 1) + int64(day) + int64(days) - 1
+	return newDate(civilFromDays(z))
 }
 
 // AddDays add days to date.
 func (date Date) AddDays(days int) Date {
-	return date.AddDate(0, 0, days)
+	z := daysFromCivil(date.Date()) + int64(days)
+	return newDate(civilFromDays(z))
 }
 
 // DaysSince returns the signed number of days between the date and s, not including the end day.
 // This is the inverse operation to AddDays.
 func (date Date) DaysSince(other Date) (days int) {
-	// We convert to Unix time so we do not have to worry about leap seconds:
-	// Unix time increases by exactly 86400 seconds per day.
-	deltaUnix := date.t.Unix() - other.t.Unix()
-	return int(deltaUnix / 86400)
+	return int(daysFromCivil(date.Date()) - daysFromCivil(other.Date()))
 }
 
 // AddMonths add months to date.
@@ -169,103 +234,141 @@ func (date Date) AddMonths(months int) Date {
 //	d.AtWeekday(time.Wednesday, 7) // still the next Wednesday
 //	d.AtWeekday(time.Wednesday, 8) // Wednesday two weeks later
 func (date Date) AtWeekday(weekday time.Weekday, offsetDays int) Date {
-	return DateOf(atWeekDay(date.t, weekday, offsetDays))
-}
-
-func atWeekDay(t time.Time, weekday time.Weekday, offsetDays int) time.Time {
-	t = t.AddDate(0, 0, offsetDays)
+	d := date.AddDate(0, 0, offsetDays)
 	days := 0
 	if offsetDays < 0 {
-		days = -((int(t.Weekday()) - int(weekday) + 7) % 7)
+		days = -((int(d.Weekday()) - int(weekday) + 7) % 7)
 	} else {
-		days = (int(weekday-t.Weekday()) + 7) % 7
+		days = (int(weekday-d.Weekday()) + 7) % 7
 	}
-	return t.AddDate(0, 0, days)
+	return d.AddDate(0, 0, days)
 }
 
 // Sub returns the duration between [Date] and the other [Date].
 // See [time.Time.Sub].
 func (date Date) Sub(other Date) time.Duration {
-	return date.t.Sub(other.t)
+	const (
+		nanosPerDay = int64(24 * time.Hour)
+		maxDuration = time.Duration(1<<63 - 1)
+		minDuration = time.Duration(-1 << 63)
+	)
+	days := daysFromCivil(date.Date()) - daysFromCivil(other.Date())
+	if days > int64(maxDuration)/nanosPerDay {
+		return maxDuration
+	}
+	if days < int64(minDuration)/nanosPerDay {
+		return minDuration
+	}
+	return time.Duration(days * nanosPerDay)
 }
 
 // Add returns the [Date] after adding the duration d.
 // The calculation is floored to day.
 // See [time.Time.Add].
 func (date Date) Add(dur time.Duration) Date {
-	t := date.t.Add(dur)
-	return DateOf(t)
+	days := floorDiv(int64(dur), int64(24*time.Hour))
+	return date.AddDays(int(days))
+}
+
+func (date Date) compare(other Date) int {
+	year1, month1, day1 := date.Date()
+	year2, month2, day2 := other.Date()
+	if year1 != year2 {
+		return cmp.Compare(year1, year2)
+	}
+	if month1 != month2 {
+		return cmp.Compare(month1, month2)
+	}
+	return cmp.Compare(day1, day2)
 }
 
 // Before reports whether the [Date] is before others [Date].
 func (date Date) Before(other Date) bool {
-	return date.t.Before(other.t)
+	return date.compare(other) < 0
 }
 
 // After reports whether the [Date] is after others [Date].
 func (date Date) After(other Date) bool {
-	return date.t.After(other.t)
+	return date.compare(other) > 0
 }
 
 // Equal compare 2 date.
 func (date Date) Equal(other Date) bool {
-	return date.t.Equal(other.t)
+	return date == other
 }
 
 // Compare compares the date with u. If t is before u, it returns -1;
 // if t is after u, it returns +1; if they're the same, it returns 0.
 func (date Date) Compare(u Date) int {
-	return date.t.Compare(u.t)
+	return date.compare(u)
 }
 
 // UTC returns [time.Time] at the start of the day in UTC.
 func (date Date) UTC() time.Time {
-	return date.t
+	year, month, day := date.Date()
+	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
 }
 
 // In returns [time.Time] at the start of the day in the specified [time.Location].
 func (date Date) In(loc *time.Location) time.Time {
-	return time.Date(date.t.Year(), date.t.Month(), date.t.Day(), 0, 0, 0, 0, loc)
+	year, month, day := date.Date()
+	return time.Date(year, month, day, 0, 0, 0, 0, loc)
 }
 
 // Local returns [time.Time] at the start of the day in the local location.
 func (date Date) Local() time.Time {
-	return time.Date(date.t.Year(), date.t.Month(), date.t.Day(), 0, 0, 0, 0, time.Local)
+	year, month, day := date.Date()
+	return time.Date(year, month, day, 0, 0, 0, 0, time.Local)
 }
 
 // IsZero reports whether [Date] represents the zero instant.
 //
-// Note: this method delegate to [time.Time.IsZero], so a valid year-1 date (January 1, year 1, 00:00:00 UTC) is
-// indistinguishable from the unset zero value.
-// See [time.Time.IsZero].
+// Note: a valid year-1 date (January 1, year 1, 00:00:00 UTC) is
+// indistinguishable from the unset zero value, matching [time.Time.IsZero].
 func (date Date) IsZero() bool {
-	return date.t.IsZero()
+	return date == Date{}
 }
 
 // Day returns the day of the month specified by date.
 func (date Date) Day() int {
-	return date.t.Day()
+	if date.month == 0 {
+		return 1
+	}
+	return int(date.day)
 }
 
 // Month returns the month of the year specified by date.
 func (date Date) Month() time.Month {
-	return date.t.Month()
+	if date.month == 0 {
+		return time.January
+	}
+	return time.Month(date.month)
 }
 
 // Year returns the year in which date occurs.
 func (date Date) Year() int {
-	return date.t.Year()
+	if date.month == 0 {
+		return 1
+	}
+	return date.year
 }
 
 // Date returns the year, month, and day in which date occurs.
 func (date Date) Date() (year int, month time.Month, day int) {
-	return date.t.Date()
+	if date.month == 0 {
+		return 1, time.January, 1
+	}
+	return date.year, time.Month(date.month), int(date.day)
 }
 
 // Weekday returns the day of the week specified by [Date].
 // See [time.Time.Weekday].
 func (date Date) Weekday() time.Weekday {
-	return date.t.Weekday()
+	weekday := (daysFromCivil(date.Date()) + 4) % 7
+	if weekday < 0 {
+		weekday += 7
+	}
+	return time.Weekday(weekday)
 }
 
 // ISOWeek returns the ISO 8601 year and week number in which t occurs.
@@ -274,19 +377,25 @@ func (date Date) Weekday() time.Weekday {
 // of year n+1.
 // See [time.Time.ISOWeek].
 func (date Date) ISOWeek() (year, week int) {
-	return date.t.ISOWeek()
+	offset := 4 - int(date.Weekday())
+	if offset > 3 {
+		offset -= 7
+	}
+	thursday := date.AddDays(offset)
+	return thursday.Year(), (thursday.YearDay()-1)/7 + 1
 }
 
 // YearDay returns the day of the year specified by t, in the range [1,365] for non-leap years,
 // and [1,366] in leap years.
 // See [time.Time.YearDay].
 func (date Date) YearDay() int {
-	return date.t.YearDay()
+	year, month, day := date.Date()
+	return int(daysFromCivil(year, month, day)-daysFromCivil(year, time.January, 1)) + 1
 }
 
 // String returns the time formatted in [time.DateOnly].
 func (date Date) String() string {
-	return date.t.Format(time.DateOnly)
+	return date.UTC().Format(time.DateOnly)
 }
 
 // Format returns a textual representation of the time value formatted according
@@ -295,14 +404,14 @@ func (date Date) String() string {
 //
 // See [time.Time.Format].
 func (date Date) Format(layout string) string {
-	return date.t.Format(layout)
+	return date.UTC().Format(layout)
 }
 
 // AppendFormat is like [Date.Format] but appends the textual
 // representation to b and returns the extended buffer.
 // The reference time is 00:00:00 UTC.
 func (date Date) AppendFormat(b []byte, layout string) []byte {
-	return date.t.AppendFormat(b, layout)
+	return date.UTC().AppendFormat(b, layout)
 }
 
 // ----------------------------------------------------------------------------
@@ -337,11 +446,11 @@ func (date Date) Value() (driver.Value, error) {
 	if date.IsZero() {
 		return nil, nil
 	}
-	return date.t.Format(time.DateOnly), nil
+	return date.UTC().Format(time.DateOnly), nil
 }
 
 func (date Date) GobEncode() ([]byte, error) {
-	return date.t.GobEncode()
+	return date.UTC().GobEncode()
 }
 
 func (date *Date) GobDecode(b []byte) error {
@@ -355,7 +464,7 @@ func (date *Date) GobDecode(b []byte) error {
 }
 
 func (date Date) MarshalBinary() ([]byte, error) {
-	return date.t.MarshalBinary()
+	return date.UTC().MarshalBinary()
 }
 
 func (date *Date) UnmarshalBinary(b []byte) error {
@@ -374,7 +483,7 @@ func (date Date) MarshalJSON() ([]byte, error) {
 	}
 	b := make([]byte, 0, len(time.DateOnly)+len(`""`))
 	b = append(b, '"')
-	b = date.t.AppendFormat(b, time.DateOnly)
+	b = date.UTC().AppendFormat(b, time.DateOnly)
 	b = append(b, '"')
 	return b, nil
 }
@@ -427,5 +536,5 @@ func (date Date) MarshalText() ([]byte, error) {
 	if date.IsZero() {
 		return nil, nil
 	}
-	return []byte(date.t.Format(time.DateOnly)), nil
+	return []byte(date.UTC().Format(time.DateOnly)), nil
 }
