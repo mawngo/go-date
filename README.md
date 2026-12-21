@@ -28,7 +28,7 @@ import (
 
 func main() {
 	d := date.NewDate(2026, 11, 14)
-	d.AddDays(1)
+	fmt.Print(d.AddDays(1)) // 2026-11-15
 
 	fmt.Println(d) // 2026-11-14
 	// Convert to time.Time, at the start of the day in UTC.
